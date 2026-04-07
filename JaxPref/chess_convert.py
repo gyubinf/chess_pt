@@ -507,3 +507,4 @@ if __name__ == '__main__':
         board.push(move)
         print('done')
     print(i)
+

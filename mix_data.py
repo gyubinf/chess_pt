@@ -2,16 +2,16 @@ import os
 import random
 import shutil
 
-base_dir = "/media/hail/HDD"
-expert_dir = os.path.join(base_dir, "expert")
-intermediate_dir = os.path.join(base_dir, "intermediate")
-beginner_dir = os.path.join(base_dir, "beginner")
+base_dir = "/mnt/HDD/HDD/"
+expert_dir = os.path.join(base_dir, "exp")
+intermediate_dir = os.path.join(base_dir, "inter")
+beginner_dir = os.path.join(base_dir, "begin")
 
-mixed_dir = os.path.join(base_dir, "mixed")
+mixed_dir = os.path.join(base_dir, "mixed_")
 mix_pairs = {
-    "exp_int": [expert_dir, intermediate_dir],
-    "int_beg": [intermediate_dir, beginner_dir],
-    "exp_beg": [expert_dir, beginner_dir]
+    "exp_int_": [expert_dir, intermediate_dir],
+    "int_beg_": [intermediate_dir, beginner_dir],
+    "exp_beg_": [expert_dir, beginner_dir]
 }
 
 os.makedirs(mixed_dir, exist_ok=True)

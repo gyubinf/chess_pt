@@ -2,7 +2,7 @@ import os
 import random
 import shutil
 
-base_dir = "/media/hail/HDD"
+base_dir = "/mnt/HDD/HDD/"
 
 expert_dir = os.path.join(base_dir, "expert_e")
 inter_dir = os.path.join(base_dir, "intermediate_e")
@@ -49,5 +49,5 @@ def swap_random_half(src1, src2, saveA, saveB):
 
 # 실행
 swap_random_half(expert_dir, mix_int, *output_dirs["expert"])
-swap_random_half(inter_dir, mix_beg, *output_dirs["inter"])
-swap_random_half(begin_dir, mix_exp, *output_dirs["begin"])
+swap_random_half(begin_dir, mix_beg, *output_dirs["begin"])
+swap_random_half(inter_dir, mix_exp, *output_dirs["inter"])

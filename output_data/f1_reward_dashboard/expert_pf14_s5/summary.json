@@ -1,0 +1,15 @@
+{
+  "total_count": 100000,
+  "valid_count": 100000,
+  "tie_count": 0,
+  "accuracy": 0.93457,
+  "macro_f1": 0.6039517207014801,
+  "pred_a_rate": 0.92434,
+  "mean_pred_confidence": 0.9372930970734258,
+  "mean_prob_gap": 0.5083547538099263,
+  "mean_abs_prob_gap": 0.5086245413027436,
+  "mean_chosen_reward": 4.266041139133869,
+  "mean_rejected_reward": -0.28723048625941755,
+  "mean_reward_margin": 4.553271625393287,
+  "median_reward_margin": 4.53086519241333
+}

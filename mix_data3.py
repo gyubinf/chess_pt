@@ -1,38 +1,108 @@
+#!/usr/bin/env python3
+import csv
 import os
 import random
 import shutil
+from pathlib import Path
 
-base_dir = "/media/hail/HDD"
-expert_dir = os.path.join(base_dir, "expert_f")
-intermediate_dir = os.path.join(base_dir, "intermediate_f")
-beginner_dir = os.path.join(base_dir, "beginner_f")
+SEED = 98
+BASE_DIR = Path("/media/hail/HDD/HDD")
+MIXED_DIR = BASE_DIR / "mixed"
 
-mixed_dir = os.path.join(base_dir, "mixed")
-mix_pairs = {
-    "exp_int_f": [expert_dir, intermediate_dir],
-    "int_beg_f": [intermediate_dir, beginner_dir],
-    "exp_beg_f": [expert_dir, beginner_dir]
+# Each source directory must contain dataA/ and dataB/.
+EXPERT_DIR = BASE_DIR / "exp_pairs"
+INTERMEDIATE_DIR = BASE_DIR / "inter_pairs"
+BEGINNER_DIR = BASE_DIR / "begin_pairs"
+
+MIX_PAIRS = {
+    "exp_int_f": [EXPERT_DIR, INTERMEDIATE_DIR],
+    "int_beg_f": [INTERMEDIATE_DIR, BEGINNER_DIR],
+    "exp_beg_f": [EXPERT_DIR, BEGINNER_DIR],
 }
 
-os.makedirs(mixed_dir, exist_ok=True)
-for name in mix_pairs.keys():
-    os.makedirs(os.path.join(mixed_dir, name), exist_ok=True)
+
+def ensure_output_dirs(base: Path) -> tuple[Path, Path, Path]:
+    data_a_dir = base / "dataA"
+    data_b_dir = base / "dataB"
+    meta_path = base / "pair_meta.csv"
+    data_a_dir.mkdir(parents=True, exist_ok=True)
+    data_b_dir.mkdir(parents=True, exist_ok=True)
+    return data_a_dir, data_b_dir, meta_path
 
 
-def mix_and_copy(pair_dirs, save_dir):
-    files = []
-    for d in pair_dirs:
-        files += [os.path.join(d, f) for f in os.listdir(d) if f.endswith(".csv")]
+def collect_pair_files(pair_roots: list[Path]) -> list[dict[str, str]]:
+    pairs = []
+    for root in pair_roots:
+        data_a_dir = root / "dataA"
+        data_b_dir = root / "dataB"
+        if not data_a_dir.is_dir() or not data_b_dir.is_dir():
+            raise RuntimeError(f"Missing dataA/dataB under {root}")
 
-    random.shuffle(files)
+        for file_name in sorted(p.name for p in data_a_dir.iterdir() if p.is_file() and p.suffix == ".csv"):
+            file_a = data_a_dir / file_name
+            file_b = data_b_dir / file_name
+            if not file_b.exists():
+                print(f"[WARN] missing matching dataB file for {file_a}")
+                continue
 
-    for i, src in enumerate(files):
-        dst = os.path.join(save_dir, f"{i}.csv")
-        shutil.copy2(src, dst)
+            pairs.append(
+                {
+                    "source_root": root.name,
+                    "file_name": file_name,
+                    "file_a": str(file_a),
+                    "file_b": str(file_b),
+                }
+            )
+    return pairs
 
-for name, dirs in mix_pairs.items():
+
+def write_pair_meta(meta_path: Path, rows: list[dict[str, str]]) -> None:
+    if not rows:
+        return
+    with open(meta_path, "w", encoding="utf-8", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def mix_and_copy(pair_roots: list[Path], save_dir: Path) -> None:
+    data_a_dir, data_b_dir, meta_path = ensure_output_dirs(save_dir)
+    pairs = collect_pair_files(pair_roots)
+    rng = random.Random(SEED)
+    rng.shuffle(pairs)
+
+    meta_rows = []
+    for index, pair in enumerate(pairs):
+        out_name = f"{index:06d}.csv"
+        swap_ab = (index % 2 == 0)
+
+        src_a = Path(pair["file_a"])
+        src_b = Path(pair["file_b"])
+        if swap_ab:
+            shutil.copy2(src_b, data_a_dir / out_name)
+            shutil.copy2(src_a, data_b_dir / out_name)
+        else:
+            shutil.copy2(src_a, data_a_dir / out_name)
+            shutil.copy2(src_b, data_b_dir / out_name)
+
+        meta_rows.append(
+            {
+                "pair_id": f"{save_dir.name}_{index:06d}",
+                "source_root": pair["source_root"],
+                "source_file": pair["file_name"],
+                "output_file": out_name,
+                "swapped_ab": int(swap_ab),
+            }
+        )
+
+    write_pair_meta(meta_path, meta_rows)
+    print(f"[DONE] {save_dir.name}: pairs={len(pairs)} out={save_dir}")
+
+
+MIXED_DIR.mkdir(parents=True, exist_ok=True)
+for name, roots in MIX_PAIRS.items():
+    out_dir = MIXED_DIR / name
     print(f"Processing {name}...")
-    save_path = os.path.join(mixed_dir, name)
-    mix_and_copy(dirs, save_path)
+    mix_and_copy(roots, out_dir)
 
 print("done")

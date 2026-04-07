@@ -1,8 +1,8 @@
 import csv
 import os
 
-input_path = "/home/hail/Desktop/lichess_db_standard_rated_2019-07.csv"
-output_dir = "/media/hail/HDD/all_trn"
+input_path = "/home/hail/Desktop/lichess_db_standard_rated_2019-12.csv"
+output_dir = "/mnt/HDD/HDD/for_blunder"
 
 os.makedirs(output_dir, exist_ok=True)
 
@@ -32,7 +32,6 @@ with open(input_path, newline='', encoding="utf-8") as csvfile:
 
         game_id = row["game_id"]
 
-        # ? ???? ?? ?? ??
         if current_game_id is not None and game_id != current_game_id:
             out_path = os.path.join(output_dir, f"{counter}.csv")
             with open(out_path, "w", newline='', encoding="utf-8") as f_out:
@@ -45,7 +44,6 @@ with open(input_path, newline='', encoding="utf-8") as csvfile:
         current_game_id = game_id
         current_rows.append(row)
 
-    # ??? ?? ??
     if current_rows:
         out_path = os.path.join(output_dir, f"{counter}.csv")
         with open(out_path, "w", newline='', encoding="utf-8") as f_out:

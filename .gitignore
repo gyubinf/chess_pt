@@ -3,6 +3,11 @@ __pycache__/
 *.py[cod]
 *$py.class
 
+# Model files
+*.pkl
+reward_model/
+JaxPref/reward_model/
+
 # C extensions
 *.so
 

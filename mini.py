@@ -2,12 +2,12 @@ import csv
 import os
 from tqdm import tqdm
 
-input_path = "/home/hail/Desktop/lichess_db_standard_rated_2019-07.csv"
+input_path = "/mnt/HDD/HDD/tune.csv"
 
 output_dirs = {
-    "beginner": "/media/hail/HDD/beginner",
-    "intermediate": "/media/hail/HDD/intermediate",
-    "expert": "/media/hail/HDD/expert"
+    "beginner": "/mnt/HDD/HDD/begin_tune",
+    "intermediate": "/mnt/HDD/HDD/inter_tune",
+    "expert": "/mnt/HDD/HDD/exp_tune"
 }
 
 for d in output_dirs.values():
@@ -35,7 +35,7 @@ with open(input_path, newline='', encoding="utf-8") as csvfile:
     reader = csv.DictReader(csvfile)
 
     for row in tqdm(reader, total=total_lines, desc="Processing", ncols=100):
-        # classical + normal ??? ??
+
         if row["type"].strip().lower() != "classical":
             continue
         if row["termination"].strip().lower() != "normal":
@@ -43,7 +43,6 @@ with open(input_path, newline='', encoding="utf-8") as csvfile:
 
         game_id = row["game_id"]
 
-        # ? ?? ?? ? ?? ?? ??
         if prev_game_id is not None and game_id != prev_game_id:
             white_elo = current_rows[0]["white_elo"]
             group, label = classify_elo(white_elo)
@@ -60,7 +59,7 @@ with open(input_path, newline='', encoding="utf-8") as csvfile:
                 writer.writerows(current_rows)
 
             counters[group] += 1
-            current_rows = []  # ?? ???
+            current_rows = []
 
         current_rows.append(row)
         prev_game_id = game_id
@@ -82,6 +81,6 @@ with open(input_path, newline='', encoding="utf-8") as csvfile:
             writer.writerows(current_rows)
         counters[group] += 1
 
-print("? Done")
+print(" Done")
 print(f"Processed total {total_lines:,} lines, {valid:,} valid classical games.")
 print("Saved counts:", counters)

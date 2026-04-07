@@ -9,7 +9,6 @@ from torch.utils.data import DataLoader, SubsetRandomSampler
 import pandas as pd
 import torch
 
-
 def batch_to_jax(batch):
     return {k: jnp.array(v) for k, v in batch.items()}
 

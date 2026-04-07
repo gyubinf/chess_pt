@@ -2,7 +2,7 @@ import os
 from functools import partial
 
 from ml_collections import ConfigDict
-
+from flax import linen as nn
 import jax
 import jax.numpy as jnp
 
@@ -33,6 +33,8 @@ class PrefTransformer(object):
         config.pref_attn_embd_dim = 128
 
         config.train_type = "mean"
+        # When enabled, pass per-trajectory probability scalars into the reward model.
+        config.use_prob_input = False
 
         # Weighted Sum option
         config.use_weighted_sum = True
@@ -88,7 +90,7 @@ class PrefTransformer(object):
             {"params": next_rng(), "dropout": next_rng()},
             jnp.zeros((10, 25, 8,8,112)),
             jnp.zeros((10, 25, self.action_dim)),
-            jnp.ones((10, 25), dtype=jnp.int32)
+            jnp.ones((10, 25), dtype=jnp.int32),
         )
         self._train_states['trans'] = TrainState.create(
             params=trans_params,
@@ -101,13 +103,16 @@ class PrefTransformer(object):
         self._total_steps = 0
        
     def evaluation(self, batch):
-        metrics = self._eval_pref_step(
+        metrics = self._eval_pref_metrics_step(
             self._train_states, next_rng(), batch
         )
         return metrics
 
     def get_reward(self, batch):
         return self._get_reward_step(self._train_states, batch)
+
+    def predict_pair_rewards(self, batch):
+        return self._predict_pair_rewards_step(self._train_states, next_rng(), batch)
 
     @partial(jax.jit, static_argnames=('self'))
     def _get_reward_step(self, train_states, batch):
@@ -116,13 +121,89 @@ class PrefTransformer(object):
         timestep = batch['timestep']
         # n_obs = batch['next_observations']
         attn_mask = batch['attn_mask']
-
         train_params = {key: train_states[key].params for key in self.model_keys}
-        trans_pred, attn_weights = self.trans.apply(train_params['trans'], obs, act, timestep, attn_mask=attn_mask, reverse=False)
+        trans_pred, attn_weights = self.trans.apply(
+            train_params['trans'],
+            obs,
+            act,
+            timestep,
+            attn_mask=attn_mask,
+            reverse=False,
+        )
         return trans_pred["value"], attn_weights[-1]
+
+    def _predict_pair_rewards_step(self, train_states, rng, batch):
+        obs_1 = batch['observations']
+        act_1 = batch['actions']
+        obs_2 = batch['observations_2']
+        act_2 = batch['actions_2']
+        timestep_1 = batch['timestep_1']
+        timestep_2 = batch['timestep_2']
+        attn_mask_1 = batch.get('attn_mask')
+        attn_mask_2 = batch.get('attn_mask_2')
+        B, T, _, _, _ = batch['observations'].shape
+        B, T, _ = batch['actions'].shape
+
+        if attn_mask_1 is None:
+            attn_mask_1 = jnp.ones((B, T), dtype=jnp.float32)
+        if attn_mask_2 is None:
+            attn_mask_2 = jnp.ones((B, T), dtype=jnp.float32)
+
+        rng, _ = jax.random.split(rng)
+        train_params = {key: train_states[key].params for key in self.model_keys}
+
+        trans_pred_1, _ = self.trans.apply(
+            train_params['trans'],
+            obs_1,
+            act_1,
+            timestep_1,
+            training=False,
+            attn_mask=attn_mask_1,
+            rngs={"dropout": rng},
+        )
+        trans_pred_2, _ = self.trans.apply(
+            train_params['trans'],
+            obs_2,
+            act_2,
+            timestep_2,
+            training=False,
+            attn_mask=attn_mask_2,
+            rngs={"dropout": rng},
+        )
+
+        if self.config.use_weighted_sum:
+            trans_pred_1 = trans_pred_1["weighted_sum"]
+            trans_pred_2 = trans_pred_2["weighted_sum"]
+        else:
+            trans_pred_1 = trans_pred_1["value"]
+            trans_pred_2 = trans_pred_2["value"]
+
+        pred_1 = trans_pred_1.reshape(B, T)
+        pred_2 = trans_pred_2.reshape(B, T)
+        valid_count_1 = jnp.clip(jnp.sum(attn_mask_1, axis=1), a_min=1.0)
+        valid_count_2 = jnp.clip(jnp.sum(attn_mask_2, axis=1), a_min=1.0)
+
+        if self.config.train_type == "mean":
+            sum_pred_1 = jnp.sum(pred_1 * attn_mask_1, axis=1) / valid_count_1
+            sum_pred_2 = jnp.sum(pred_2 * attn_mask_2, axis=1) / valid_count_2
+        elif self.config.train_type == "sum":
+            sum_pred_1 = jnp.sum(pred_1 * attn_mask_1, axis=1)
+            sum_pred_2 = jnp.sum(pred_2 * attn_mask_2, axis=1)
+        elif self.config.train_type == "last":
+            last_idx_1 = jnp.clip(valid_count_1.astype(jnp.int32) - 1, a_min=0)
+            last_idx_2 = jnp.clip(valid_count_2.astype(jnp.int32) - 1, a_min=0)
+            sum_pred_1 = jnp.take_along_axis(pred_1, last_idx_1[:, None], axis=1).squeeze(1)
+            sum_pred_2 = jnp.take_along_axis(pred_2, last_idx_2[:, None], axis=1).squeeze(1)
+        else:
+            raise ValueError(f"Unsupported train_type: {self.config.train_type}")
+
+        return {
+            "r1": sum_pred_1,
+            "r2": sum_pred_2,
+        }
   
     @partial(jax.jit, static_argnames=('self'))
-    def _eval_pref_step(self, train_states, rng, batch):
+    def _eval_pref_aux_step(self, train_states, rng, batch):
 
         def loss_fn(train_params, rng):
             obs_1 = batch['observations']
@@ -132,14 +213,36 @@ class PrefTransformer(object):
             timestep_1 = batch['timestep_1']
             timestep_2 = batch['timestep_2']
             labels = batch['labels']
-          
+            attn_mask_1 = batch.get('attn_mask')
+            attn_mask_2 = batch.get('attn_mask_2')
             B, T, _, _, _ = batch['observations'].shape
             B, T, _ = batch['actions'].shape
 
+            if attn_mask_1 is None:
+                attn_mask_1 = jnp.ones((B, T), dtype=jnp.float32)
+            if attn_mask_2 is None:
+                attn_mask_2 = jnp.ones((B, T), dtype=jnp.float32)
+
             rng, _ = jax.random.split(rng)
            
-            trans_pred_1, _ = self.trans.apply(train_params['trans'], obs_1, act_1, timestep_1, training=False, attn_mask=None, rngs={"dropout": rng})
-            trans_pred_2, _ = self.trans.apply(train_params['trans'], obs_2, act_2, timestep_2, training=False, attn_mask=None, rngs={"dropout": rng})
+            trans_pred_1, _ = self.trans.apply(
+                train_params['trans'],
+                obs_1,
+                act_1,
+                timestep_1,
+                training=False,
+                attn_mask=attn_mask_1,
+                rngs={"dropout": rng},
+            )
+            trans_pred_2, _ = self.trans.apply(
+                train_params['trans'],
+                obs_2,
+                act_2,
+                timestep_2,
+                training=False,
+                attn_mask=attn_mask_2,
+                rngs={"dropout": rng},
+            )
             
             if self.config.use_weighted_sum:
                 trans_pred_1 = trans_pred_1["weighted_sum"]
@@ -148,15 +251,22 @@ class PrefTransformer(object):
                 trans_pred_1 = trans_pred_1["value"]
                 trans_pred_2 = trans_pred_2["value"]
 
+            pred_1 = trans_pred_1.reshape(B, T)
+            pred_2 = trans_pred_2.reshape(B, T)
+            valid_count_1 = jnp.clip(jnp.sum(attn_mask_1, axis=1), a_min=1.0)
+            valid_count_2 = jnp.clip(jnp.sum(attn_mask_2, axis=1), a_min=1.0)
+
             if self.config.train_type == "mean":
-                sum_pred_1 = jnp.mean(trans_pred_1.reshape(B, T), axis=1).reshape(-1, 1)
-                sum_pred_2 = jnp.mean(trans_pred_2.reshape(B, T), axis=1).reshape(-1, 1)
+                sum_pred_1 = (jnp.sum(pred_1 * attn_mask_1, axis=1) / valid_count_1).reshape(-1, 1)
+                sum_pred_2 = (jnp.sum(pred_2 * attn_mask_2, axis=1) / valid_count_2).reshape(-1, 1)
             elif self.config.train_type == "sum":
-                sum_pred_1 = jnp.sum(trans_pred_1.reshape(B, T), axis=1).reshape(-1, 1)
-                sum_pred_2 = jnp.sum(trans_pred_2.reshape(B, T), axis=1).reshape(-1, 1)
+                sum_pred_1 = jnp.sum(pred_1 * attn_mask_1, axis=1).reshape(-1, 1)
+                sum_pred_2 = jnp.sum(pred_2 * attn_mask_2, axis=1).reshape(-1, 1)
             elif self.config.train_type == "last":
-                sum_pred_1 = trans_pred_1.reshape(B, T)[:, -1].reshape(-1, 1)
-                sum_pred_2 = trans_pred_2.reshape(B, T)[:, -1].reshape(-1, 1)
+                last_idx_1 = jnp.clip(valid_count_1.astype(jnp.int32) - 1, a_min=0)
+                last_idx_2 = jnp.clip(valid_count_2.astype(jnp.int32) - 1, a_min=0)
+                sum_pred_1 = jnp.take_along_axis(pred_1, last_idx_1[:, None], axis=1)
+                sum_pred_2 = jnp.take_along_axis(pred_2, last_idx_2[:, None], axis=1)
           
             logits = jnp.concatenate([sum_pred_1, sum_pred_2], axis=1)
          
@@ -170,21 +280,37 @@ class PrefTransformer(object):
             cse_loss = trans_loss
             loss_collection['trans'] = trans_loss
 
-            return tuple(loss_collection[key] for key in self.model_keys), locals()
-            #return tuple(loss_collection[key] for key in self.model_keys), locals(), logits
+            # return tuple(loss_collection[key] for key in self.model_keys), locals()
+            aux = dict(
+                eval_cse_loss=cse_loss,
+                eval_trans_loss=trans_loss,
+                logits=logits,
+            )
+            return tuple(loss_collection[key] for key in self.model_keys), aux
 
         train_params = {key: train_states[key].params for key in self.model_keys}
-        #loss, local, _ = loss_fn(train_params, rng)
-        #_, _, logit = loss_fn(train_params, rng)
         (_, aux_values), _ = value_and_multi_grad(loss_fn, len(self.model_keys), has_aux=True)(train_params, rng)
 
-        metrics = dict(
-            eval_cse_loss=aux_values['cse_loss'],
-            eval_trans_loss=aux_values['trans_loss'],
-        )
+        return aux_values
 
-        #return logit
+    @partial(jax.jit, static_argnames=('self'))
+    def _eval_pref_metrics_step(self, train_states, rng, batch):
+        aux_values = self._eval_pref_aux_step(train_states, rng, batch)
+        metrics = dict(
+            eval_cse_loss=aux_values['eval_cse_loss'],
+            eval_trans_loss=aux_values['eval_trans_loss'],
+        )
         return metrics
+
+    @partial(jax.jit, static_argnames=('self'))
+    def _eval_pref_step(self, train_states, rng, batch):
+        aux_values = self._eval_pref_aux_step(train_states, rng, batch)
+        # metrics = dict(
+        #     eval_cse_loss=aux_values['eval_cse_loss'],
+        #     eval_trans_loss=aux_values['eval_trans_loss'],
+        # )
+        return aux_values['logits']
+        # return metrics
 
     def train(self, batch):
         self._total_steps += 1
@@ -204,14 +330,36 @@ class PrefTransformer(object):
             timestep_1 = batch['timestep_1']
             timestep_2 = batch['timestep_2']
             labels = batch['labels']
-          
+            attn_mask_1 = batch.get('attn_mask')
+            attn_mask_2 = batch.get('attn_mask_2')
             B, T, _,_,_ = batch['observations'].shape
             B, T, _ = batch['actions'].shape
 
+            if attn_mask_1 is None:
+                attn_mask_1 = jnp.ones((B, T), dtype=jnp.float32)
+            if attn_mask_2 is None:
+                attn_mask_2 = jnp.ones((B, T), dtype=jnp.float32)
+
             rng, _ = jax.random.split(rng)
            
-            trans_pred_1, _ = self.trans.apply(train_params['trans'], obs_1, act_1, timestep_1, training=True, attn_mask=None, rngs={"dropout": rng})
-            trans_pred_2, _ = self.trans.apply(train_params['trans'], obs_2, act_2, timestep_2, training=True, attn_mask=None, rngs={"dropout": rng})
+            trans_pred_1, _ = self.trans.apply(
+                train_params['trans'],
+                obs_1,
+                act_1,
+                timestep_1,
+                training=True,
+                attn_mask=attn_mask_1,
+                rngs={"dropout": rng},
+            )
+            trans_pred_2, _ = self.trans.apply(
+                train_params['trans'],
+                obs_2,
+                act_2,
+                timestep_2,
+                training=True,
+                attn_mask=attn_mask_2,
+                rngs={"dropout": rng},
+            )
 
             if self.config.use_weighted_sum:
                 trans_pred_1 = trans_pred_1["weighted_sum"]
@@ -220,15 +368,22 @@ class PrefTransformer(object):
                 trans_pred_1 = trans_pred_1["value"]
                 trans_pred_2 = trans_pred_2["value"]
 
+            pred_1 = trans_pred_1.reshape(B, T)
+            pred_2 = trans_pred_2.reshape(B, T)
+            valid_count_1 = jnp.clip(jnp.sum(attn_mask_1, axis=1), a_min=1.0)
+            valid_count_2 = jnp.clip(jnp.sum(attn_mask_2, axis=1), a_min=1.0)
+
             if self.config.train_type == "mean":
-                sum_pred_1 = jnp.mean(trans_pred_1.reshape(B, T), axis=1).reshape(-1, 1)
-                sum_pred_2 = jnp.mean(trans_pred_2.reshape(B, T), axis=1).reshape(-1, 1)
+                sum_pred_1 = (jnp.sum(pred_1 * attn_mask_1, axis=1) / valid_count_1).reshape(-1, 1)
+                sum_pred_2 = (jnp.sum(pred_2 * attn_mask_2, axis=1) / valid_count_2).reshape(-1, 1)
             elif self.config.train_type == "sum":
-                sum_pred_1 = jnp.sum(trans_pred_1.reshape(B, T), axis=1).reshape(-1, 1)
-                sum_pred_2 = jnp.sum(trans_pred_2.reshape(B, T), axis=1).reshape(-1, 1)
+                sum_pred_1 = jnp.sum(pred_1 * attn_mask_1, axis=1).reshape(-1, 1)
+                sum_pred_2 = jnp.sum(pred_2 * attn_mask_2, axis=1).reshape(-1, 1)
             elif self.config.train_type == "last":
-                sum_pred_1 = trans_pred_1.reshape(B, T)[:, -1].reshape(-1, 1)
-                sum_pred_2 = trans_pred_2.reshape(B, T)[:, -1].reshape(-1, 1)
+                last_idx_1 = jnp.clip(valid_count_1.astype(jnp.int32) - 1, a_min=0)
+                last_idx_2 = jnp.clip(valid_count_2.astype(jnp.int32) - 1, a_min=0)
+                sum_pred_1 = jnp.take_along_axis(pred_1, last_idx_1[:, None], axis=1)
+                sum_pred_2 = jnp.take_along_axis(pred_2, last_idx_2[:, None], axis=1)
            
             logits = jnp.concatenate([sum_pred_1, sum_pred_2], axis=1)
            
@@ -252,9 +407,11 @@ class PrefTransformer(object):
             for i, key in enumerate(self.model_keys)
         }
 
+        probs = jax.nn.softmax(aux_values['logits'], axis=-1)
         metrics = dict(
             cse_loss=aux_values['cse_loss'],
             trans_loss=aux_values['trans_loss'],
+            prob_A=jnp.mean(probs[:, 0]),
         )
 
         return new_train_states, metrics
@@ -276,14 +433,29 @@ class PrefTransformer(object):
             timestep_1 = batch['timestep_1']
             timestep_2 = batch['timestep_2']
             labels = batch['labels']
-         
             B, T, _ = batch['observations'].shape
             B, T, _ = batch['actions'].shape
 
             rng, _ = jax.random.split(rng)
            
-            trans_pred_1, _ = self.trans.apply(train_params['trans'], obs_1, act_1, timestep_1, training=True, attn_mask=None, rngs={"dropout": rng})
-            trans_pred_2, _ = self.trans.apply(train_params['trans'], obs_2, act_2, timestep_2, training=True, attn_mask=None, rngs={"dropout": rng})
+            trans_pred_1, _ = self.trans.apply(
+                train_params['trans'],
+                obs_1,
+                act_1,
+                timestep_1,
+                training=True,
+                attn_mask=None,
+                rngs={"dropout": rng},
+            )
+            trans_pred_2, _ = self.trans.apply(
+                train_params['trans'],
+                obs_2,
+                act_2,
+                timestep_2,
+                training=True,
+                attn_mask=None,
+                rngs={"dropout": rng},
+            )
 
             if self.config.use_weighted_sum:
                 trans_pred_1 = trans_pred_1["weighted_sum"]
@@ -412,3 +584,53 @@ class PrefTransformer(object):
     @property
     def total_steps(self):
         return self._total_steps
+
+
+# class SEBlock(nn.Module):
+#     reduction: int = 4  # channel squeeze ??
+#
+#     @nn.compact
+#     def __call__(self, x):  # x: (B, H, W, C)
+#         C = x.shape[-1]
+#         w = jnp.mean(x, axis=(1, 2))  # (B, C)
+#         w = nn.Dense(C // self.reduction)(w)  # FC1
+#         w = nn.relu(w)
+#         w = nn.Dense(C)(w)  # FC2
+#         w = nn.sigmoid(w).reshape(x.shape[0], 1, 1, C)
+#         return x * w
+#
+# class ResidualSEBlock(nn.Module):
+#     channels: int
+#
+#     @nn.compact
+#     def __call__(self, x):
+#         residual = x
+#
+#         x = nn.Conv(self.channels, (3,3), padding='SAME')(x)
+#         x = nn.BatchNorm()(x)
+#         x = nn.relu(x)
+#
+#         x = nn.Conv(self.channels, (3,3), padding='SAME')(x)
+#         x = nn.BatchNorm()(x)
+#         x = SEBlock()(x)
+#
+#         x = x + residual
+#         x = nn.relu(x)
+#         return x
+#
+# class CNNEncoder(nn.Module):
+#     hidden_dim: int = 128   # Transformer ?? embedding size
+#
+#     @nn.compact
+#     def __call__(self, x):
+#         B, T, H, W, C = x.shape
+#
+#         x = x.reshape(B*T, H, W, C)  # (B*T, 8,8,119)
+#
+#         for _ in range(6):
+#             x = ResidualSEBlock(channels=64)(x)
+#
+#         # Flatten + Dense to embed
+#         x = x.reshape(B*T, -1)
+#         x = nn.Dense(self.hidden_dim)(x)  # (B*T, D)
+#         return x.reshape(B, T, self.hidden_dim)  # (B, T, D)

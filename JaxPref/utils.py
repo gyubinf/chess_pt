@@ -9,6 +9,7 @@ from socket import gethostname
 import cloudpickle as pickle
 
 import numpy as np
+from torch.utils.data import ConcatDataset, Subset
 
 import absl.flags
 from absl import logging
@@ -44,7 +45,7 @@ class WandBLogger(object):
         config = ConfigDict()
         config.online = True
         config.prefix = ''
-        config.project = 'Chess_pt'
+        config.project = 'Chess_pt_final'
         config.output_dir = './reward_model'
         config.random_delay = 0.0
         config.group = config_dict.placeholder(str)
@@ -118,20 +119,34 @@ class WandBLogger(object):
 
 
 def define_flags_with_default(**kwargs):
+    flags = absl.flags.FLAGS
+
     for key, val in kwargs.items():
-        if isinstance(val, ConfigDict):
-            config_flags.DEFINE_config_dict(key, val)
-        elif isinstance(val, bool):
-            # Note that True and False are instances of int.
-            absl.flags.DEFINE_bool(key, val, 'automatically defined flag')
-        elif isinstance(val, int):
-            absl.flags.DEFINE_integer(key, val, 'automatically defined flag')
-        elif isinstance(val, float):
-            absl.flags.DEFINE_float(key, val, 'automatically defined flag')
-        elif isinstance(val, str):
-            absl.flags.DEFINE_string(key, val, 'automatically defined flag')
-        else:
-            raise ValueError('Incorrect value type')
+        try:
+            if isinstance(val, ConfigDict):
+                config_flags.DEFINE_config_dict(key, val)
+            elif isinstance(val, bool):
+                absl.flags.DEFINE_bool(key, val, 'automatically defined flag')
+            elif isinstance(val, int):
+                absl.flags.DEFINE_integer(key, val, 'automatically defined flag')
+            elif isinstance(val, float):
+                absl.flags.DEFINE_float(key, val, 'automatically defined flag')
+            elif isinstance(val, str):
+                absl.flags.DEFINE_string(key, val, 'automatically defined flag')
+            else:
+                raise ValueError(f'Incorrect value type for key={key}: {type(val)}')
+
+        except absl.flags._exceptions.DuplicateFlagError:
+            try:
+                old_default = flags[key].default
+                if old_default != val:
+                    logging.warning(
+                        "Flag '%s' already defined. Keeping existing default (%r), ignoring new default (%r).",
+                        key, old_default, val
+                    )
+            except Exception:
+                logging.warning("Flag '%s' already defined. Reusing existing flag.", key)
+
     return kwargs
 
 
@@ -175,6 +190,62 @@ def flatten_config_dict(config, prefix=None):
         else:
             output[next_prefix] = val
     return output
+
+
+def sample_fraction_dataset(dataset, fraction=0.1, seed=98):
+    total = len(dataset)
+    if total == 0:
+        raise ValueError("Cannot sample from an empty dataset.")
+    if fraction <= 0:
+        return Subset(dataset, [])
+
+    keep = min(total, max(1, int(total * fraction)))
+    rng = np.random.RandomState(seed)
+    indices = rng.choice(total, size=keep, replace=False)
+    return Subset(dataset, indices.tolist())
+
+
+def build_mixed_train_dataset(
+    dataset_cls,
+    base_dir_1,
+    base_dir_2,
+    merge_pair_dir,
+    len_query,
+    prob_col='prob',
+    strict_name_match=False,
+    merge_fraction=0.1,
+    seed=98,
+):
+    base_dataset = dataset_cls(
+        data_dir_1=base_dir_1,
+        data_dir_2=base_dir_2,
+        len_query=len_query,
+        prob_col=prob_col,
+        strict_name_match=strict_name_match,
+    )
+
+    if merge_fraction <= 0:
+        print(f"base train size   : {len(base_dataset)}")
+        print("merge sampled size: 0")
+        return base_dataset
+
+    merge_data_dir_1 = os.path.join(merge_pair_dir, "dataA")
+    merge_data_dir_2 = os.path.join(merge_pair_dir, "dataB")
+    merge_dataset = dataset_cls(
+        data_dir_1=merge_data_dir_1,
+        data_dir_2=merge_data_dir_2,
+        len_query=len_query,
+        prob_col=prob_col,
+        strict_name_match=strict_name_match,
+    )
+    merge_subset = sample_fraction_dataset(merge_dataset, fraction=merge_fraction, seed=seed)
+
+    print(f"base train size   : {len(base_dataset)}")
+    print(f"merge source dir  : {merge_pair_dir}")
+    print(f"merge source size : {len(merge_dataset)}")
+    print(f"merge sampled size: {len(merge_subset)}")
+
+    return ConcatDataset([base_dataset, merge_subset])
 
 
 def save_pickle(obj, filename, output_dir):

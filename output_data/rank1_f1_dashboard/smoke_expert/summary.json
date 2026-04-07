@@ -1,0 +1,14 @@
+{
+  "count": 200,
+  "positive_count": 17,
+  "negative_count": 183,
+  "best_threshold": 2.649728298187256,
+  "f1_score": 0.16,
+  "accuracy": 0.58,
+  "precision": 0.0963855421686747,
+  "recall": 0.47058823529411764,
+  "average_precision": 0.09206449502646397,
+  "roc_auc": 0.5192864030858245,
+  "mean_rank1_score": 1.866970036397962,
+  "mean_other_score": 1.730204121967971
+}

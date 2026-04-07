@@ -6,22 +6,6 @@ import h5py
 from .. import utils
 from . import ops
 
-# import torch
-# import torch.nn as nn_
-# import torch.nn.functional as F
-#
-# import numpy as np
-
-
-# def encode_with_torch(states_jax):
-#     states_np = np.array(states_jax)  # JAX numpy
-#     states_torch = torch.tensor(states_np)
-#     encoder = StateEncoder(embd_dim=128)
-#     with torch.no_grad():
-#         embd_state_ = encoder(states_torch)
-#     embd_state = jnp.array(embd_state_.detach().cpu().numpy())  # torch ¡æ numpy ¡æ JAX
-#     return embd_state
-
 
 URLS = {'gpt2': 'https://www.dropbox.com/s/0wdgj0gazwt9nm7/gpt2.h5?dl=1',
         'gpt2-medium': 'https://www.dropbox.com/s/nam11kbd83wsm7d/gpt2-medium.h5?dl=1',
@@ -327,6 +311,7 @@ class TransRewardModel(nn.Module):
         states,
         actions,
         timesteps,
+        prob=None,
         attn_mask=None,
         training=False,
         reverse=False,
@@ -384,6 +369,12 @@ class TransRewardModel(nn.Module):
         attn_weights_list = transformer_outputs["attn_weights_list"]
         x = x.reshape(batch_size, seq_length, 2, self.embd_dim).transpose(0, 2, 1, 3)
         hidden_output = x[:, target_idx]
+        if prob is not None:
+            # Broadcast a per-trajectory probability scalar across time and feed
+            # it into the reward head alongside the transformer hidden state.
+            prob = jnp.asarray(prob, dtype=hidden_output.dtype).reshape(batch_size, 1, 1)
+            prob_feat = jnp.broadcast_to(prob, (batch_size, seq_length, 1))
+            hidden_output = jnp.concatenate([hidden_output, prob_feat], axis=2)
 
         if self.config_.use_weighted_sum:
             '''
@@ -486,6 +477,4 @@ class StateEncoder(nn.Module):
         x = x.reshape(B, T, -1)  # Flatten spatial dims
         embd_state = nn.Dense(self.embd_dim)(x)  # final embedding
         return embd_state
-
-
 

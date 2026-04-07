@@ -25,7 +25,7 @@ FLAGS_DEF = define_flags_with_default(
     env='chess',
     model_type='PrefTransformer',
     max_traj_length=1000,
-    seed=5,
+    seed=98,
     data_seed=5,
     save_model=True,
     batch_size=256,
@@ -34,8 +34,8 @@ FLAGS_DEF = define_flags_with_default(
     patience=10,
     obs_dim=7618,
     act_dim= 4672,
-    data_size =50000,
-    eval_data_size = 5000,
+    data_size =100000,
+    eval_data_size = 10000,
     reward_scale=1.0,
     reward_bias=0.0,
     clip_action=0.999,
@@ -47,7 +47,7 @@ FLAGS_DEF = define_flags_with_default(
     n_epochs=1000,
     eval_period=1,
     data_dir='/home/hail/PreferenceTransformer/human_label/',
-    num_query=50000,
+    num_query=100000,
     len_query=8,
     query_len=8,
     skip_flag=0,
@@ -266,11 +266,11 @@ def main(_):
     trans = TransRewardModel(config=config, observation_dim=observation_dim, action_dim=action_dim,
                              activation=FLAGS.activations, activation_final=FLAGS.activation_final)
 
-    trn_data_dir1 = "/media/hail/HDD/inter_swap_A"
-    trn_data_dir2 = "/media/hail/HDD/inter_swap_B"
+    trn_data_dir1 = "/mnt/HDD/HDD/inter_swap_A_"
+    trn_data_dir2 = "/mnt/HDD/HDD/inter_swap_B_"
 
-    eval_data_dir1 = "/media/hail/HDD/inter_swap_Ae"
-    eval_data_dir2 = "/media/hail/HDD/inter_swap_Be"
+    eval_data_dir1 = "/mnt/HDD/HDD/inter_swap_Ae"
+    eval_data_dir2 = "/mnt/HDD/HDD/inter_swap_Be"
 
     eval_data_size =  FLAGS.eval_data_size
     eval_interval = int(eval_data_size / FLAGS.batch_size) + 1
@@ -304,7 +304,7 @@ def main(_):
 
         if epoch % FLAGS.eval_period == 0:
             for j in range(eval_interval):
-                eval_start_pt, eval_end_pt = j * FLAGS.batch_size, min((j + 1) * FLAGS.batch_size, 5000)
+                eval_start_pt, eval_end_pt = j * FLAGS.batch_size, min((j + 1) * FLAGS.batch_size, 10000)
                 batch_idx = range(eval_start_pt, eval_end_pt)
                 sampler = SequentialSampler(batch_idx)
                 dataloader = DataLoader(dataset_, batch_size=FLAGS.batch_size, sampler=sampler)

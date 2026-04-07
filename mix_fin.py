@@ -2,20 +2,22 @@ import os
 import random
 import shutil
 
-base_dir = "/media/hail/HDD"
 
-expert_dir = os.path.join(base_dir, "expert")
-inter_dir = os.path.join(base_dir, "intermediate")
-begin_dir = os.path.join(base_dir, "beginner")
 
-mix_exp = os.path.join(base_dir, "mixed", "exp_beg")     # expert+beginner
-mix_int = os.path.join(base_dir, "mixed", "int_beg")     # inter+beginner
-mix_beg = os.path.join(base_dir, "mixed", "exp_int")     # expert+intermediate
+base_dir = "/mnt/HDD/HDD/"
+
+expert_dir = os.path.join(base_dir, "exp")
+inter_dir = os.path.join(base_dir, "inter")
+begin_dir = os.path.join(base_dir, "begin")
+
+mix_exp = os.path.join(base_dir, "mixed_", "exp_beg_")     # expert+beginner
+mix_int = os.path.join(base_dir, "mixed_", "int_beg_")     # inter+beginner
+mix_beg = os.path.join(base_dir, "mixed_", "exp_int_")     # expert+intermediate
 
 output_dirs = {
-    "expert": [os.path.join(base_dir, "expert_swap_A"), os.path.join(base_dir, "expert_swap_B")],
-    "inter": [os.path.join(base_dir, "inter_swap_A"), os.path.join(base_dir, "inter_swap_B")],
-    "begin": [os.path.join(base_dir, "begin_swap_A"), os.path.join(base_dir, "begin_swap_B")]
+    "expert": [os.path.join(base_dir, "expert_swap_A_"), os.path.join(base_dir, "expert_swap_B_")],
+    "inter": [os.path.join(base_dir, "inter_swap_A_"), os.path.join(base_dir, "inter_swap_B_")],
+    "begin": [os.path.join(base_dir, "begin_swap_A_"), os.path.join(base_dir, "begin_swap_B_")]
 }
 
 for pair in output_dirs.values():
@@ -48,5 +50,5 @@ def swap_random_half(src1, src2, saveA, saveB):
 
 # 실행
 swap_random_half(expert_dir, mix_int, *output_dirs["expert"])
-swap_random_half(inter_dir, mix_beg, *output_dirs["inter"])
-swap_random_half(begin_dir, mix_exp, *output_dirs["begin"])
+swap_random_half(begin_dir, mix_beg, *output_dirs["begin"])
+swap_random_half(inter_dir, mix_exp, *output_dirs["inter"])

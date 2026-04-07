@@ -268,7 +268,7 @@ def main(_):
     trans = TransRewardModel(config=config, observation_dim=observation_dim, action_dim=action_dim,
                              activation=FLAGS.activations, activation_final=FLAGS.activation_final)
 
-    trn_data_dir = "/media/hail/HDD/all_trn"
+    trn_data_dir = "/media/hail/HDD/HDD/all_trn"
 
     eval_data_dir = "/media/hail/HDD/all_eval"
 
